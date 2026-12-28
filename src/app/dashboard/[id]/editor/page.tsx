@@ -10,7 +10,7 @@ import {
 } from "@/types/invitation";
 import InvitationPreview from "@/components/InvitationPreview";
 
-type ActiveTab = "theme" | "cover" | "event" | "ai";
+type ActiveTab = "theme" | "cover" | "event" | "gift" | "ai";
 
 const COLOR_PRESETS = [
   { name: "Klasik Jawa", primary: "#7c2d12", bg: "#fffbeb" },
@@ -19,12 +19,35 @@ const COLOR_PRESETS = [
   { name: "Rose Romantis", primary: "#be185d", bg: "#fdf2f8" },
 ];
 
+async function compressImageToWebp(file: File, maxWidth = 1000): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;
+  const width = Math.round(bitmap.width * scale);
+  const height = Math.round(bitmap.height * scale);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return file;
+  ctx.drawImage(bitmap, 0, 0, width, height);
+
+  return new Promise((resolve) => {
+    canvas.toBlob(
+      (blob) => resolve(blob || file),
+      "image/webp",
+      0.8
+    );
+  });
+}
+
 export default function VisualEditorPage() {
   const params = useParams<{ id: string }>();
   const invitationId = params.id;
   const router = useRouter();
   const supabase = createClient();
 
+  const [userId, setUserId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [history, setHistory] = useState<InvitationContent[]>([
@@ -35,11 +58,18 @@ export default function VisualEditorPage() {
   const [viewMode, setViewMode] = useState<"mobile" | "desktop">("mobile");
   const [statusMsg, setStatusMsg] = useState("");
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
 
   const content = history[historyIndex];
+  const gift = content.gift ?? {
+    enabled: false,
+    bankName: "BCA",
+    accountNumber: "",
+    accountHolder: "",
+  };
 
   useEffect(() => {
     async function load() {
@@ -48,6 +78,8 @@ export default function VisualEditorPage() {
         router.replace("/login");
         return;
       }
+      setUserId(authData.user.id);
+
       const { data: inv } = await supabase
         .from("invitations")
         .select("title, slug, draft_json")
@@ -82,6 +114,54 @@ export default function VisualEditorPage() {
 
   function handleRedo() {
     if (historyIndex < history.length - 1) setHistoryIndex(historyIndex + 1);
+  }
+
+  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !userId) return;
+
+    setUploading(true);
+    setStatusMsg("");
+    try {
+      const compressed = await compressImageToWebp(file);
+      const filePath = `${userId}/${invitationId}-${Date.now()}.webp`;
+
+      const { error: uploadError } = await supabase.storage
+        .from("invitation-media")
+        .upload(filePath, compressed, {
+          contentType: "image/webp",
+          upsert: true,
+        });
+
+      if (uploadError) {
+        setStatusMsg(`Gagal upload foto: ${uploadError.message}`);
+        setUploading(false);
+        return;
+      }
+
+      const { data: urlData } = supabase.storage
+        .from("invitation-media")
+        .getPublicUrl(filePath);
+
+      await supabase.from("media_assets").insert({
+        user_id: userId,
+        invitation_id: invitationId,
+        file_url: urlData.publicUrl,
+        file_type: "image",
+        file_size_bytes: compressed.size,
+      });
+
+      updateContent({
+        ...content,
+        cover: { ...content.cover, photoUrl: urlData.publicUrl },
+      });
+      setStatusMsg(
+        "Foto berhasil diunggah & dikompresi! Klik Terbitkan agar tampil di link publik."
+      );
+    } catch {
+      setStatusMsg("Gagal memproses foto. Coba pilih file JPG atau PNG lain.");
+    }
+    setUploading(false);
   }
 
   async function handleSaveDraft() {
@@ -173,6 +253,14 @@ export default function VisualEditorPage() {
     );
   }
 
+  const tabTitle: Record<ActiveTab, string> = {
+    theme: "Tema & Warna",
+    cover: "Sampul, Foto & Nama",
+    event: "Detail Acara & Maps",
+    gift: "Amplop Digital",
+    ai: "AI Design Assistant",
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-100">
       <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-3 border-b border-slate-200">
@@ -263,14 +351,7 @@ export default function VisualEditorPage() {
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Seksi Undangan
           </p>
-          {(
-            [
-              ["theme", "Tema & Warna"],
-              ["cover", "Sampul & Nama"],
-              ["event", "Detail Acara"],
-              ["ai", "AI Design Assistant"],
-            ] as const
-          ).map(([key, label]) => (
+          {(Object.keys(tabTitle) as ActiveTab[]).map((key) => (
             <button
               key={key}
               onClick={() => setActiveTab(key)}
@@ -280,7 +361,7 @@ export default function VisualEditorPage() {
                   : "text-slate-700 hover:bg-slate-100"
               }`}
             >
-              {label}
+              {tabTitle[key]}
             </button>
           ))}
         </aside>
@@ -297,14 +378,7 @@ export default function VisualEditorPage() {
 
         <aside className="lg:col-span-4 bg-white border-l border-slate-200 p-5 space-y-4 overflow-y-auto">
           <h2 className="text-sm font-bold text-slate-900">
-            Pengaturan:{" "}
-            {activeTab === "theme"
-              ? "Tema & Warna"
-              : activeTab === "cover"
-              ? "Sampul & Nama"
-              : activeTab === "event"
-              ? "Detail Acara"
-              : "AI Design Assistant"}
+            Pengaturan: {tabTitle[activeTab]}
           </h2>
 
           {activeTab === "theme" && (
@@ -380,6 +454,38 @@ export default function VisualEditorPage() {
 
           {activeTab === "cover" && (
             <div className="space-y-3">
+              <div className="rounded-xl bg-slate-50 p-3 border border-slate-200 space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Foto Sampul (Otomatis Kompres WebP)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploading}
+                  onChange={handlePhotoUpload}
+                  className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-slate-800"
+                />
+                {uploading && (
+                  <p className="text-xs text-indigo-700">
+                    Mengompresi & mengunggah foto...
+                  </p>
+                )}
+                {content.cover.photoUrl && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateContent({
+                        ...content,
+                        cover: { ...content.cover, photoUrl: "" },
+                      })
+                    }
+                    className="text-xs font-medium text-rose-600 hover:underline"
+                  >
+                    Hapus Foto Sampul
+                  </button>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-700">
                   Subjudul Atas
@@ -505,7 +611,7 @@ export default function VisualEditorPage() {
                   Alamat Lengkap
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={content.event.locationAddress}
                   onChange={(e) =>
                     updateContent({
@@ -516,6 +622,96 @@ export default function VisualEditorPage() {
                       },
                     })
                   }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Link Google Maps (Opsional)
+                </label>
+                <input
+                  type="url"
+                  value={content.event.mapsUrl || ""}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      event: { ...content.event, mapsUrl: e.target.value },
+                    })
+                  }
+                  placeholder="https://maps.google.com/?q=Monas+Jakarta"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+            </div>
+          )}
+
+          {activeTab === "gift" && (
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gift.enabled}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      gift: { ...gift, enabled: e.target.checked },
+                    })
+                  }
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+                Tampilkan Seksi Amplop Digital
+              </label>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Nama Bank / E-Wallet
+                </label>
+                <input
+                  type="text"
+                  value={gift.bankName}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      gift: { ...gift, bankName: e.target.value },
+                    })
+                  }
+                  placeholder="Contoh: BCA / Mandiri / BSI / GoPay"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Nomor Rekening / No. E-Wallet
+                </label>
+                <input
+                  type="text"
+                  value={gift.accountNumber}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      gift: { ...gift, accountNumber: e.target.value },
+                    })
+                  }
+                  placeholder="Contoh: 1234567890"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Atas Nama
+                </label>
+                <input
+                  type="text"
+                  value={gift.accountHolder}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      gift: { ...gift, accountHolder: e.target.value },
+                    })
+                  }
+                  placeholder="Contoh: Dimas Pratama"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </div>

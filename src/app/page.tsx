@@ -98,7 +98,7 @@ export default function HomePage() {
       </section>
 
       <footer className="border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500">
-        © {new Date().getFullYear()} UndanganKu — Dibangun dari nol dengan Next.js & Supabase.
+        © 2026 UndanganKu — Dibangun dari nol dengan Next.js & Supabase.
       </footer>
     </main>
   );
