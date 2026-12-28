@@ -10,7 +10,7 @@ import {
 } from "@/types/invitation";
 import InvitationPreview from "@/components/InvitationPreview";
 
-type ActiveTab = "theme" | "cover" | "event";
+type ActiveTab = "theme" | "cover" | "event" | "ai";
 
 const COLOR_PRESETS = [
   { name: "Klasik Jawa", primary: "#7c2d12", bg: "#fffbeb" },
@@ -36,6 +36,8 @@ export default function VisualEditorPage() {
   const [statusMsg, setStatusMsg] = useState("");
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
 
   const content = history[historyIndex];
 
@@ -59,7 +61,8 @@ export default function VisualEditorPage() {
 
       setTitle(inv.title);
       setSlug(inv.slug);
-      const initial = (inv.draft_json as InvitationContent) || DEFAULT_INVITATION_JSON;
+      const initial =
+        (inv.draft_json as InvitationContent) || DEFAULT_INVITATION_JSON;
       setHistory([initial]);
       setHistoryIndex(0);
       setLoading(false);
@@ -121,6 +124,47 @@ export default function VisualEditorPage() {
     setSaving(false);
   }
 
+  async function handleAiGenerate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!aiPrompt.trim()) return;
+    setAiLoading(true);
+    setStatusMsg("");
+    try {
+      const res = await fetch("/api/ai-assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: aiPrompt,
+          coupleNames: content.cover.coupleNames,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(data.error || "Gagal memanggil AI.");
+      } else {
+        const s = data.suggestion;
+        updateContent({
+          ...content,
+          theme: {
+            primaryColor: s.primaryColor || content.theme.primaryColor,
+            backgroundColor: s.backgroundColor || content.theme.backgroundColor,
+          },
+          cover: {
+            ...content.cover,
+            subtitle: s.subtitle || content.cover.subtitle,
+            openingMessage: s.openingMessage || content.cover.openingMessage,
+          },
+        });
+        setStatusMsg(
+          "Saran AI diterapkan! Anda bisa klik Undo jika ingin kembali."
+        );
+      }
+    } catch {
+      setStatusMsg("Gagal terhubung ke AI Design Assistant.");
+    }
+    setAiLoading(false);
+  }
+
   if (loading) {
     return (
       <main className="min-h-screen flex items-center justify-center bg-slate-100">
@@ -131,7 +175,6 @@ export default function VisualEditorPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-100">
-      {/* Toolbar Atas */}
       <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-3 border-b border-slate-200">
         <div className="flex items-center gap-3">
           <Link
@@ -215,9 +258,7 @@ export default function VisualEditorPage() {
         </div>
       )}
 
-      {/* Workspace 3 Panel (Desktop-First) */}
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-12">
-        {/* Panel Kiri: Daftar Seksi */}
         <aside className="lg:col-span-2 bg-white border-r border-slate-200 p-4 space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Seksi Undangan
@@ -227,6 +268,7 @@ export default function VisualEditorPage() {
               ["theme", "Tema & Warna"],
               ["cover", "Sampul & Nama"],
               ["event", "Detail Acara"],
+              ["ai", "AI Design Assistant"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -243,7 +285,6 @@ export default function VisualEditorPage() {
           ))}
         </aside>
 
-        {/* Panel Tengah: Kanvas Pratinjau Langsung */}
         <section className="lg:col-span-6 p-6 flex items-start justify-center overflow-y-auto">
           <div
             className={`w-full overflow-hidden rounded-3xl shadow-xl border border-slate-300 bg-white transition-all ${
@@ -254,7 +295,6 @@ export default function VisualEditorPage() {
           </div>
         </section>
 
-        {/* Panel Kanan: Properti Seksi */}
         <aside className="lg:col-span-4 bg-white border-l border-slate-200 p-5 space-y-4 overflow-y-auto">
           <h2 className="text-sm font-bold text-slate-900">
             Pengaturan:{" "}
@@ -262,7 +302,9 @@ export default function VisualEditorPage() {
               ? "Tema & Warna"
               : activeTab === "cover"
               ? "Sampul & Nama"
-              : "Detail Acara"}
+              : activeTab === "event"
+              ? "Detail Acara"
+              : "AI Design Assistant"}
           </h2>
 
           {activeTab === "theme" && (
@@ -478,6 +520,30 @@ export default function VisualEditorPage() {
                 />
               </div>
             </div>
+          )}
+
+          {activeTab === "ai" && (
+            <form onSubmit={handleAiGenerate} className="space-y-3">
+              <p className="text-xs text-slate-600">
+                Ceritakan konsep acara Anda, AI akan otomatis memilihkan palet
+                warna, subjudul, dan kalimat pembuka yang cocok.
+              </p>
+              <textarea
+                rows={4}
+                required
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder="Contoh: Pernikahan adat Sunda yang hangat, bernuansa hijau zamrud dan krem lembut, gaya bahasa santun."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+              <button
+                type="submit"
+                disabled={aiLoading}
+                className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {aiLoading ? "AI sedang merancang..." : "Terapkan Desain dari AI"}
+              </button>
+            </form>
           )}
         </aside>
       </div>
