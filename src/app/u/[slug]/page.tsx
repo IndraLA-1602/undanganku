@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Metadata } from "next";
 import type { InvitationContent } from "@/types/invitation";
+import RsvpSection from "@/components/RsvpSection";
 
 function getPublicSupabase() {
   return createClient(
@@ -43,7 +44,7 @@ export default async function PublicInvitationPage({
   const supabase = getPublicSupabase();
   const { data: invitation } = await supabase
     .from("invitations")
-    .select("title, published_json")
+    .select("id, title, published_json")
     .eq("slug", slug)
     .eq("status", "published")
     .maybeSingle();
@@ -111,6 +112,12 @@ export default async function PublicInvitationPage({
             <p className="text-xs opacity-90">{content.event.locationAddress}</p>
           </div>
         </section>
+
+        <RsvpSection
+          invitationId={invitation.id}
+          defaultGuestName={guestName}
+          primaryColor={primaryColor}
+        />
 
         <footer className="text-xs text-slate-400">
           Dibuat dengan UndanganKu
