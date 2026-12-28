@@ -1,0 +1,486 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
+import {
+  DEFAULT_INVITATION_JSON,
+  type InvitationContent,
+} from "@/types/invitation";
+import InvitationPreview from "@/components/InvitationPreview";
+
+type ActiveTab = "theme" | "cover" | "event";
+
+const COLOR_PRESETS = [
+  { name: "Klasik Jawa", primary: "#7c2d12", bg: "#fffbeb" },
+  { name: "Botanical Sage", primary: "#166534", bg: "#f0fdf4" },
+  { name: "Navy Elegan", primary: "#1e3a8a", bg: "#eff6ff" },
+  { name: "Rose Romantis", primary: "#be185d", bg: "#fdf2f8" },
+];
+
+export default function VisualEditorPage() {
+  const params = useParams<{ id: string }>();
+  const invitationId = params.id;
+  const router = useRouter();
+  const supabase = createClient();
+
+  const [title, setTitle] = useState("");
+  const [slug, setSlug] = useState("");
+  const [history, setHistory] = useState<InvitationContent[]>([
+    DEFAULT_INVITATION_JSON,
+  ]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("cover");
+  const [viewMode, setViewMode] = useState<"mobile" | "desktop">("mobile");
+  const [statusMsg, setStatusMsg] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const content = history[historyIndex];
+
+  useEffect(() => {
+    async function load() {
+      const { data: authData } = await supabase.auth.getUser();
+      if (!authData.user) {
+        router.replace("/login");
+        return;
+      }
+      const { data: inv } = await supabase
+        .from("invitations")
+        .select("title, slug, draft_json")
+        .eq("id", invitationId)
+        .maybeSingle();
+
+      if (!inv) {
+        router.replace("/dashboard");
+        return;
+      }
+
+      setTitle(inv.title);
+      setSlug(inv.slug);
+      const initial = (inv.draft_json as InvitationContent) || DEFAULT_INVITATION_JSON;
+      setHistory([initial]);
+      setHistoryIndex(0);
+      setLoading(false);
+    }
+    load();
+  }, [invitationId, router, supabase]);
+
+  function updateContent(next: InvitationContent) {
+    const trimmed = history.slice(0, historyIndex + 1);
+    setHistory([...trimmed, next]);
+    setHistoryIndex(trimmed.length);
+  }
+
+  function handleUndo() {
+    if (historyIndex > 0) setHistoryIndex(historyIndex - 1);
+  }
+
+  function handleRedo() {
+    if (historyIndex < history.length - 1) setHistoryIndex(historyIndex + 1);
+  }
+
+  async function handleSaveDraft() {
+    setSaving(true);
+    setStatusMsg("");
+    const { error } = await supabase
+      .from("invitations")
+      .update({
+        draft_json: content,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", invitationId);
+
+    setStatusMsg(
+      error ? `Gagal menyimpan draf: ${error.message}` : "Draf berhasil disimpan."
+    );
+    setSaving(false);
+  }
+
+  async function handlePublish() {
+    setSaving(true);
+    setStatusMsg("");
+    const now = new Date().toISOString();
+    const { error } = await supabase
+      .from("invitations")
+      .update({
+        draft_json: content,
+        published_json: content,
+        status: "published",
+        published_at: now,
+        updated_at: now,
+      })
+      .eq("id", invitationId);
+
+    setStatusMsg(
+      error
+        ? `Gagal menerbitkan: ${error.message}`
+        : "Undangan berhasil diterbitkan! Perubahan kini tampil di link publik."
+    );
+    setSaving(false);
+  }
+
+  if (loading) {
+    return (
+      <main className="min-h-screen flex items-center justify-center bg-slate-100">
+        <p className="text-slate-600">Membuka Visual Editor...</p>
+      </main>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-100">
+      {/* Toolbar Atas */}
+      <header className="flex flex-wrap items-center justify-between gap-3 bg-white px-5 py-3 border-b border-slate-200">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/dashboard"
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          >
+            ← Dashboard
+          </Link>
+          <div>
+            <h1 className="text-sm font-bold text-slate-900">{title}</h1>
+            <p className="text-[11px] text-slate-500">/u/{slug}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleUndo}
+            disabled={historyIndex === 0}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+          >
+            Undo
+          </button>
+          <button
+            onClick={handleRedo}
+            disabled={historyIndex === history.length - 1}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+          >
+            Redo
+          </button>
+
+          <div className="mx-1 flex rounded-lg border border-slate-300 p-0.5 bg-slate-50">
+            <button
+              onClick={() => setViewMode("mobile")}
+              className={`rounded-md px-3 py-1 text-xs font-medium ${
+                viewMode === "mobile"
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-600"
+              }`}
+            >
+              Mode HP
+            </button>
+            <button
+              onClick={() => setViewMode("desktop")}
+              className={`rounded-md px-3 py-1 text-xs font-medium ${
+                viewMode === "desktop"
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-600"
+              }`}
+            >
+              Desktop
+            </button>
+          </div>
+
+          <button
+            onClick={handleSaveDraft}
+            disabled={saving}
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Simpan Draf
+          </button>
+          <button
+            onClick={handlePublish}
+            disabled={saving}
+            className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+          >
+            {saving ? "Memproses..." : "Terbitkan"}
+          </button>
+        </div>
+      </header>
+
+      {statusMsg && (
+        <div className="bg-emerald-50 px-5 py-2 text-center text-xs font-medium text-emerald-800 border-b border-emerald-200">
+          {statusMsg}{" "}
+          <Link
+            href={`/u/${slug}?to=Bapak+Andi`}
+            target="_blank"
+            className="underline font-bold ml-2"
+          >
+            Lihat Halaman Publik →
+          </Link>
+        </div>
+      )}
+
+      {/* Workspace 3 Panel (Desktop-First) */}
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12">
+        {/* Panel Kiri: Daftar Seksi */}
+        <aside className="lg:col-span-2 bg-white border-r border-slate-200 p-4 space-y-2">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Seksi Undangan
+          </p>
+          {(
+            [
+              ["theme", "Tema & Warna"],
+              ["cover", "Sampul & Nama"],
+              ["event", "Detail Acara"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setActiveTab(key)}
+              className={`w-full text-left rounded-lg px-3 py-2 text-sm font-medium transition ${
+                activeTab === key
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </aside>
+
+        {/* Panel Tengah: Kanvas Pratinjau Langsung */}
+        <section className="lg:col-span-6 p-6 flex items-start justify-center overflow-y-auto">
+          <div
+            className={`w-full overflow-hidden rounded-3xl shadow-xl border border-slate-300 bg-white transition-all ${
+              viewMode === "mobile" ? "max-w-[390px]" : "max-w-2xl"
+            }`}
+          >
+            <InvitationPreview content={content} guestName="Bapak Andi" />
+          </div>
+        </section>
+
+        {/* Panel Kanan: Properti Seksi */}
+        <aside className="lg:col-span-4 bg-white border-l border-slate-200 p-5 space-y-4 overflow-y-auto">
+          <h2 className="text-sm font-bold text-slate-900">
+            Pengaturan:{" "}
+            {activeTab === "theme"
+              ? "Tema & Warna"
+              : activeTab === "cover"
+              ? "Sampul & Nama"
+              : "Detail Acara"}
+          </h2>
+
+          {activeTab === "theme" && (
+            <div className="space-y-4">
+              <div>
+                <p className="text-xs font-medium text-slate-600 mb-2">
+                  Preset Palet Cepat
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {COLOR_PRESETS.map((p) => (
+                    <button
+                      key={p.name}
+                      onClick={() =>
+                        updateContent({
+                          ...content,
+                          theme: {
+                            primaryColor: p.primary,
+                            backgroundColor: p.bg,
+                          },
+                        })
+                      }
+                      className="flex items-center gap-2 rounded-lg border border-slate-200 p-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      <span
+                        className="h-4 w-4 rounded-full border border-black/10"
+                        style={{ backgroundColor: p.primary }}
+                      />
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Warna Utama
+                  </label>
+                  <input
+                    type="color"
+                    value={content.theme.primaryColor}
+                    onChange={(e) =>
+                      updateContent({
+                        ...content,
+                        theme: { ...content.theme, primaryColor: e.target.value },
+                      })
+                    }
+                    className="mt-1 h-10 w-full cursor-pointer rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Warna Latar
+                  </label>
+                  <input
+                    type="color"
+                    value={content.theme.backgroundColor}
+                    onChange={(e) =>
+                      updateContent({
+                        ...content,
+                        theme: {
+                          ...content.theme,
+                          backgroundColor: e.target.value,
+                        },
+                      })
+                    }
+                    className="mt-1 h-10 w-full cursor-pointer rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "cover" && (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Subjudul Atas
+                </label>
+                <input
+                  type="text"
+                  value={content.cover.subtitle}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      cover: { ...content.cover, subtitle: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Nama Mempelai / Acara
+                </label>
+                <input
+                  type="text"
+                  value={content.cover.coupleNames}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      cover: { ...content.cover, coupleNames: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Kalimat Pembuka
+                </label>
+                <textarea
+                  rows={4}
+                  value={content.cover.openingMessage}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      cover: {
+                        ...content.cover,
+                        openingMessage: e.target.value,
+                      },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+            </div>
+          )}
+
+          {activeTab === "event" && (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Judul Sesi Acara
+                </label>
+                <input
+                  type="text"
+                  value={content.event.title}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      event: { ...content.event, title: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Tanggal Acara
+                </label>
+                <input
+                  type="text"
+                  value={content.event.dateText}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      event: { ...content.event, dateText: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Waktu
+                </label>
+                <input
+                  type="text"
+                  value={content.event.timeText}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      event: { ...content.event, timeText: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Nama Gedung / Lokasi
+                </label>
+                <input
+                  type="text"
+                  value={content.event.locationName}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      event: { ...content.event, locationName: e.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Alamat Lengkap
+                </label>
+                <textarea
+                  rows={3}
+                  value={content.event.locationAddress}
+                  onChange={(e) =>
+                    updateContent({
+                      ...content,
+                      event: {
+                        ...content.event,
+                        locationAddress: e.target.value,
+                      },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

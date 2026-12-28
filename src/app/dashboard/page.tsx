@@ -210,6 +210,12 @@ export default function DashboardPage() {
                       Kelola Tamu
                     </Link>
                     <Link
+                      href={`/dashboard/${inv.id}/editor`}
+                      className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Edit Visual
+                    </Link>
+                    <Link
                       href={`/u/${inv.slug}?to=Bapak+Andi`}
                       target="_blank"
                       className="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
